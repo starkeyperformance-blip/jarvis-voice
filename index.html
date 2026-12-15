@@ -127,10 +127,42 @@ connectButton.onclick = function() {
   );
 };
 
+let pairedFrame = null;
+let pairedOrigin = null;
+let pairedSession = null;
+
 window.addEventListener("message", function(event) {
   if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) {
     return;
   }
+
+  const data = event.data;
+  if (!data || !data.session) return;
+
+  if (data.type === "JARVIS_PAIR_REQUEST") {
+    if (!jarvisBackend || event.source.top !== jarvisBackend) return;
+
+    pairedFrame = event.source;
+    pairedOrigin = event.origin;
+    pairedSession = data.session;
+
+    pairedFrame.postMessage({
+      type: "JARVIS_PAIR",
+      session: pairedSession
+    }, pairedOrigin);
+  }
+
+  if (data.type === "JARVIS_PAIR_RESULT") {
+    if (event.source !== pairedFrame ||
+        event.origin !== pairedOrigin ||
+        data.session !== pairedSession) return;
+
+    document.getElementById("status").textContent =
+      data.approved
+        ? "JARVIS SECURELY PAIRED"
+        : "CONNECTION DECLINED";
+  }
+});
 
   if (event.data &&
       event.data.type === "JARVIS_CONNECTION_TEST") {
