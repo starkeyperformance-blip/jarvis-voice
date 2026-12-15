@@ -4,74 +4,110 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JARVIS Voice Interface</title>
+<title>JARVIS Live Voice</title>
 <style>
 body {
   background: #090909;
   color: white;
   font-family: Arial, sans-serif;
   text-align: center;
-  padding: 40px;
+  padding: 30px;
 }
 h1 {
   color: #ffdf00;
-  letter-spacing: 10px;
+  letter-spacing: 12px;
 }
 .panel {
   background: #151515;
   border: 1px solid #333;
-  border-radius: 18px;
-  padding: 40px 20px;
-  max-width: 600px;
-  margin: 40px auto;
+  border-radius: 20px;
+  padding: 35px 20px;
+  max-width: 650px;
+  margin: 30px auto;
 }
 button {
   background: #ffdf00;
   color: black;
   border: none;
-  padding: 20px 35px;
+  padding: 18px 25px;
   border-radius: 12px;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: bold;
   cursor: pointer;
-  margin: 10px;
+  margin: 8px;
 }
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
 }
-#status, #connection {
+#stop {
+  background: #333;
+  color: white;
+}
+#connection, #status {
   color: #ffdf00;
-  margin: 25px;
+  margin: 20px;
 }
-#output {
-  font-size: 20px;
+#output, #response {
+  line-height: 1.6;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.orb {
+  width: 100px;
+  height: 100px;
+  border: 3px solid #ffdf00;
+  border-radius: 50%;
+  margin: 25px auto;
+  box-shadow: 0 0 25px #ffdf0055;
+}
+.orb.active {
+  animation: pulse 1.5s infinite;
+}
+@keyframes pulse {
+  50% {
+    box-shadow: 0 0 55px #ffdf00;
+    transform: scale(1.08);
+  }
 }
 </style>
 </head>
 <body>
 
 <h1>JARVIS</h1>
-<p>STARKEY PERFORMANCE | VOICE INTERFACE</p>
+<p>STARKEY PERFORMANCE | LIVE VOICE</p>
 
 <div class="panel">
+
   <h2>At your service, sir.</h2>
 
   <p id="connection">BACKEND OFFLINE</p>
 
-  <button id="connect">
-    CONNECT TO JARVIS
+  <button id="connect">CONNECT TO JARVIS</button>
+
+  <div id="orb" class="orb"></div>
+
+  <p id="status">STANDBY</p>
+
+  <button id="mic" disabled>
+    START CONVERSATION
   </button>
 
-  <p id="status">AWAITING COMMAND</p>
-
-  <button id="mic" onclick="listen()">
-    ACTIVATE MICROPHONE
+  <button id="stop">
+    STOP CONVERSATION
   </button>
 
-  <p id="output">
-    Your spoken command will appear here.
-  </p>
+  <button id="play" hidden>
+    PLAY RESPONSE
+  </button>
+
+  <hr style="border-color:#333">
+
+  <p style="color:#999">YOUR COMMAND</p>
+  <p id="output">Awaiting input.</p>
+
+  <p style="color:#ffdf00">JARVIS RESPONSE</p>
+  <p id="response">Standing by, sir.</p>
+
 </div>
 
 <script>
@@ -80,19 +116,56 @@ let jarvisBackend = null;
 let pairedFrame = null;
 let pairedOrigin = null;
 let pairedSession = null;
+let paired = false;
+let conversation = false;
+let recognition = null;
+let audio = null;
+let audioURL = null;
+let busy = false;
+let listening = false;
 
-const connection =
-  document.getElementById("connection");
+const connection = document.getElementById("connection");
+const status = document.getElementById("status");
+const mic = document.getElementById("mic");
+const orb = document.getElementById("orb");
+const play = document.getElementById("play");
+
+function setStatus(text, active = false) {
+  status.textContent = text;
+  orb.classList.toggle("active", active);
+}
+
+function stopConversation() {
+  conversation = false;
+
+  if (recognition) {
+    try { recognition.abort(); } catch (e) {}
+  }
+
+  if (audio) audio.pause();
+
+  play.hidden = true;
+  setStatus("CONVERSATION STOPPED");
+  mic.disabled = !paired || busy;
+}
+
+document.getElementById("stop").onclick =
+  stopConversation;
 
 document.getElementById("connect").onclick =
 function() {
 
+  stopConversation();
+
+  paired = false;
+  busy = false;
   pairedFrame = null;
   pairedOrigin = null;
   pairedSession = null;
 
-  connection.textContent =
-    "CONNECTING TO PRIVATE BACKEND...";
+  mic.disabled = true;
+
+  connection.textContent = "CONNECTING...";
 
   if (jarvisBackend && !jarvisBackend.closed) {
     jarvisBackend.close();
@@ -104,16 +177,13 @@ function() {
   );
 
   if (!jarvisBackend) {
-    connection.textContent =
-      "POPUP BLOCKED - ALLOW POPUPS";
+    connection.textContent = "ALLOW POPUPS";
   }
 };
 
 window.addEventListener("message", function(event) {
 
-  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) {
-    return;
-  }
+  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) return;
 
   const data = event.data;
 
@@ -123,92 +193,278 @@ window.addEventListener("message", function(event) {
 
     if (!jarvisBackend ||
         !event.source ||
-        event.source.top !== jarvisBackend) {
-      return;
-    }
+        event.source.top !== jarvisBackend) return;
 
     pairedFrame = event.source;
     pairedOrigin = event.origin;
     pairedSession = data.session;
 
-    connection.textContent =
-      "AWAITING CONNECTION APPROVAL";
+    connection.textContent = "AWAITING APPROVAL";
 
     pairedFrame.postMessage({
       type: "JARVIS_PAIR",
       session: pairedSession
     }, pairedOrigin);
+
+    return;
   }
+
+  if (event.source !== pairedFrame ||
+      event.origin !== pairedOrigin ||
+      data.session !== pairedSession) return;
 
   if (data.type === "JARVIS_PAIR_RESULT") {
 
-    if (event.source !== pairedFrame ||
-        event.origin !== pairedOrigin ||
-        data.session !== pairedSession) {
-      return;
-    }
+    paired = data.approved === true;
 
-    connection.textContent = data.approved
+    connection.textContent = paired
       ? "JARVIS SECURELY PAIRED"
       : "CONNECTION DECLINED";
+
+    mic.disabled = !paired;
+
+    return;
   }
+
+  if (!paired) return;
+
+  if (data.type === "JARVIS_PROCESSING") {
+    if (conversation) setStatus("THINKING...", true);
+  }
+
+  if (data.type === "JARVIS_TEXT_RESPONSE") {
+
+    document.getElementById("response").textContent =
+      data.text;
+
+    if (conversation) {
+      setStatus("GENERATING VOICE...", true);
+    }
+  }
+
+  if (data.type === "JARVIS_AUDIO_RESPONSE") {
+
+    busy = false;
+
+    if (conversation) {
+      playJarvisAudio(data.audio);
+    } else {
+      mic.disabled = false;
+    }
+  }
+
+  if (data.type === "JARVIS_ERROR") {
+
+    busy = false;
+    conversation = false;
+    setStatus(data.message || "SYSTEM ERROR");
+    mic.disabled = false;
+  }
+
 });
+
+mic.onclick = function() {
+
+  if (!paired || busy) return;
+
+  conversation = true;
+  mic.disabled = true;
+
+  listen();
+};
 
 function listen() {
 
-  const status = document.getElementById("status");
-  const output = document.getElementById("output");
-  const mic = document.getElementById("mic");
+  if (!conversation || !paired || busy || listening) return;
 
   const SpeechRecognition =
     window.SpeechRecognition ||
     window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    status.textContent =
-      "Speech recognition unavailable.";
+    stopConversation();
+    setStatus("SPEECH RECOGNITION UNAVAILABLE");
     return;
   }
 
-  const recognition = new SpeechRecognition();
+  recognition = new SpeechRecognition();
 
   recognition.lang = "en-US";
   recognition.interimResults = false;
   recognition.continuous = false;
 
+  let received = false;
+
   recognition.onstart = function() {
-    status.textContent = "LISTENING, SIR...";
-    mic.disabled = true;
+    listening = true;
+    setStatus("LISTENING, SIR...", true);
   };
 
   recognition.onresult = function(event) {
-    const command =
-      event.results[0][0].transcript;
 
-    output.textContent = command;
-    status.textContent = "COMMAND RECEIVED";
+    received = true;
+
+    const command =
+      event.results[0][0].transcript.trim();
+
+    document.getElementById("output").textContent =
+      command;
+
+    if (!conversation) return;
+
+    if (/^(stop conversation|stop listening|goodbye jarvis)[.!]?$/i.test(command)) {
+      stopConversation();
+      return;
+    }
+
+    busy = true;
+
+    setStatus("PROCESSING COMMAND...", true);
+
+    pairedFrame.postMessage({
+      type: "JARVIS_VOICE_COMMAND",
+      session: pairedSession,
+      command: command
+    }, pairedOrigin);
   };
 
   recognition.onerror = function(event) {
-    status.textContent =
-      "Microphone error: " + event.error;
+
+    conversation = false;
+
+    setStatus("MICROPHONE: " + event.error);
+
+    mic.disabled = !paired || busy;
   };
 
   recognition.onend = function() {
-    mic.disabled = false;
 
-    if (status.textContent === "LISTENING, SIR...") {
-      status.textContent = "AWAITING COMMAND";
+    listening = false;
+
+    if (conversation && !received && !busy) {
+      setTimeout(listen, 500);
     }
   };
 
   try {
+    listening = true;
     recognition.start();
   } catch (error) {
-    status.textContent = error.message;
+    listening = false;
+    conversation = false;
+    setStatus(error.message);
     mic.disabled = false;
   }
 }
+
+function playJarvisAudio(result) {
+
+  try {
+
+    if (!result || !result.audio) {
+      throw new Error("No audio received.");
+    }
+
+    const raw = atob(result.audio);
+
+    const pcm = new Uint8Array(raw.length);
+
+    for (let i = 0; i < raw.length; i++) {
+      pcm[i] = raw.charCodeAt(i);
+    }
+
+    let blob;
+
+    if ((result.mimeType || "").toLowerCase().includes("l16")) {
+
+      const rateMatch =
+        (result.mimeType || "").match(/rate=(\d+)/i);
+
+      const rate = rateMatch
+        ? Number(rateMatch[1])
+        : 24000;
+
+      const wav = new ArrayBuffer(44 + pcm.length);
+      const view = new DataView(wav);
+
+      function writeString(offset, text) {
+        for (let i = 0; i < text.length; i++) {
+          view.setUint8(offset + i, text.charCodeAt(i));
+        }
+      }
+
+      writeString(0, "RIFF");
+      view.setUint32(4, 36 + pcm.length, true);
+      writeString(8, "WAVE");
+      writeString(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, rate, true);
+      view.setUint32(28, rate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeString(36, "data");
+      view.setUint32(40, pcm.length, true);
+
+      new Uint8Array(wav, 44).set(pcm);
+
+      blob = new Blob([wav], {
+        type: "audio/wav"
+      });
+
+    } else {
+
+      blob = new Blob([pcm], {
+        type: result.mimeType || "audio/wav"
+      });
+    }
+
+    if (audioURL) URL.revokeObjectURL(audioURL);
+
+    audioURL = URL.createObjectURL(blob);
+
+    audio = new Audio(audioURL);
+
+    audio.onended = function() {
+
+      setStatus("STANDBY");
+
+      if (conversation) {
+        setTimeout(listen, 500);
+      }
+    };
+
+    audio.onerror = function() {
+      stopConversation();
+      setStatus("AUDIO PLAYBACK ERROR");
+    };
+
+    setStatus("JARVIS SPEAKING...", true);
+
+    audio.play().catch(function() {
+      play.hidden = false;
+      setStatus("CLICK PLAY RESPONSE");
+    });
+
+  } catch (error) {
+
+    stopConversation();
+    setStatus(error.message);
+  }
+}
+
+play.onclick = function() {
+
+  if (!audio || !conversation) return;
+
+  audio.play().then(function() {
+    play.hidden = true;
+    setStatus("JARVIS SPEAKING...", true);
+  }).catch(function() {
+    setStatus("PLAYBACK BLOCKED");
+  });
+};
 
 </script>
 </body>
