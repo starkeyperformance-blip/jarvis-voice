@@ -1,0 +1,115 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Voice Interface</title>
+<style>
+body {
+  background: #090909;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+  padding: 40px;
+}
+h1 {
+  color: #ffdf00;
+  letter-spacing: 10px;
+}
+.panel {
+  background: #151515;
+  border: 1px solid #333;
+  border-radius: 18px;
+  padding: 40px 20px;
+  max-width: 600px;
+  margin: 40px auto;
+}
+button {
+  background: #ffdf00;
+  color: black;
+  border: none;
+  padding: 20px 35px;
+  border-radius: 12px;
+  font-size: 18px;
+  font-weight: bold;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+}
+#status {
+  color: #ffdf00;
+  margin: 25px;
+}
+#output {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+</style>
+</head>
+<body>
+
+<h1>JARVIS</h1>
+<p>STARKEY PERFORMANCE | VOICE INTERFACE</p>
+
+<div class="panel">
+  <h2>At your service, sir.</h2>
+  <p id="status">AWAITING COMMAND</p>
+  <button id="mic" onclick="listen()">ACTIVATE MICROPHONE</button>
+  <p id="output">Your spoken command will appear here.</p>
+</div>
+
+<script>
+function listen() {
+  const status = document.getElementById("status");
+  const output = document.getElementById("output");
+  const mic = document.getElementById("mic");
+
+  const SpeechRecognition =
+    window.SpeechRecognition ||
+    window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    status.textContent = "Speech recognition unavailable.";
+    return;
+  }
+
+  const recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.interimResults = false;
+  recognition.continuous = false;
+
+  recognition.onstart = function() {
+    status.textContent = "LISTENING, SIR...";
+    mic.disabled = true;
+  };
+
+  recognition.onresult = function(event) {
+    const command = event.results[0][0].transcript;
+    output.textContent = command;
+    status.textContent = "COMMAND RECEIVED";
+  };
+
+  recognition.onerror = function(event) {
+    status.textContent = "Microphone error: " + event.error;
+  };
+
+  recognition.onend = function() {
+    mic.disabled = false;
+    if (status.textContent === "LISTENING, SIR...") {
+      status.textContent = "AWAITING COMMAND";
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (error) {
+    status.textContent = error.message;
+    mic.disabled = false;
+  }
+}
+</script>
+
+</body>
+</html>
