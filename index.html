@@ -109,6 +109,35 @@ function listen() {
     mic.disabled = false;
   }
 }
+let jarvisBackend;
+
+const connectButton = document.createElement("button");
+connectButton.textContent = "CONNECT TO JARVIS";
+connectButton.style.margin = "20px";
+
+document.querySelector(".panel").appendChild(connectButton);
+
+connectButton.onclick = function() {
+  document.getElementById("status").textContent =
+    "CONNECTING TO PRIVATE BACKEND...";
+
+  jarvisBackend = window.open(
+    "https://script.google.com/macros/s/AKfycbw2i8ALqneiWBu6Q3SUJKCafNACJZv0PIN1uT0GQNGtjkGss-KMdxhq_AnikXBZ9bAalg/exec",
+    "JARVISBackend"
+  );
+};
+
+window.addEventListener("message", function(event) {
+  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) {
+    return;
+  }
+
+  if (event.data &&
+      event.data.type === "JARVIS_CONNECTION_TEST") {
+    document.getElementById("status").textContent =
+      "CONNECTION SIGNAL RECEIVED";
+  }
+});
 </script>
 
 </body>
