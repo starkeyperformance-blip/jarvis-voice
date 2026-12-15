@@ -34,11 +34,12 @@ button {
   font-size: 18px;
   font-weight: bold;
   cursor: pointer;
+  margin: 10px;
 }
 button:disabled {
   opacity: 0.5;
 }
-#status {
+#status, #connection {
   color: #ffdf00;
   margin: 25px;
 }
@@ -55,13 +56,106 @@ button:disabled {
 
 <div class="panel">
   <h2>At your service, sir.</h2>
+
+  <p id="connection">BACKEND OFFLINE</p>
+
+  <button id="connect">
+    CONNECT TO JARVIS
+  </button>
+
   <p id="status">AWAITING COMMAND</p>
-  <button id="mic" onclick="listen()">ACTIVATE MICROPHONE</button>
-  <p id="output">Your spoken command will appear here.</p>
+
+  <button id="mic" onclick="listen()">
+    ACTIVATE MICROPHONE
+  </button>
+
+  <p id="output">
+    Your spoken command will appear here.
+  </p>
 </div>
 
 <script>
+
+let jarvisBackend = null;
+let pairedFrame = null;
+let pairedOrigin = null;
+let pairedSession = null;
+
+const connection =
+  document.getElementById("connection");
+
+document.getElementById("connect").onclick =
+function() {
+
+  pairedFrame = null;
+  pairedOrigin = null;
+  pairedSession = null;
+
+  connection.textContent =
+    "CONNECTING TO PRIVATE BACKEND...";
+
+  if (jarvisBackend && !jarvisBackend.closed) {
+    jarvisBackend.close();
+  }
+
+  jarvisBackend = window.open(
+    "https://script.google.com/macros/s/AKfycbw2i8ALqneiWBu6Q3SUJKCafNACJZv0PIN1uT0GQNGtjkGss-KMdxhq_AnikXBZ9bAalg/exec",
+    "JARVISBackend"
+  );
+
+  if (!jarvisBackend) {
+    connection.textContent =
+      "POPUP BLOCKED - ALLOW POPUPS";
+  }
+};
+
+window.addEventListener("message", function(event) {
+
+  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) {
+    return;
+  }
+
+  const data = event.data;
+
+  if (!data || !data.session) return;
+
+  if (data.type === "JARVIS_PAIR_REQUEST") {
+
+    if (!jarvisBackend ||
+        !event.source ||
+        event.source.top !== jarvisBackend) {
+      return;
+    }
+
+    pairedFrame = event.source;
+    pairedOrigin = event.origin;
+    pairedSession = data.session;
+
+    connection.textContent =
+      "AWAITING CONNECTION APPROVAL";
+
+    pairedFrame.postMessage({
+      type: "JARVIS_PAIR",
+      session: pairedSession
+    }, pairedOrigin);
+  }
+
+  if (data.type === "JARVIS_PAIR_RESULT") {
+
+    if (event.source !== pairedFrame ||
+        event.origin !== pairedOrigin ||
+        data.session !== pairedSession) {
+      return;
+    }
+
+    connection.textContent = data.approved
+      ? "JARVIS SECURELY PAIRED"
+      : "CONNECTION DECLINED";
+  }
+});
+
 function listen() {
+
   const status = document.getElementById("status");
   const output = document.getElementById("output");
   const mic = document.getElementById("mic");
@@ -71,11 +165,13 @@ function listen() {
     window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    status.textContent = "Speech recognition unavailable.";
+    status.textContent =
+      "Speech recognition unavailable.";
     return;
   }
 
   const recognition = new SpeechRecognition();
+
   recognition.lang = "en-US";
   recognition.interimResults = false;
   recognition.continuous = false;
@@ -86,17 +182,21 @@ function listen() {
   };
 
   recognition.onresult = function(event) {
-    const command = event.results[0][0].transcript;
+    const command =
+      event.results[0][0].transcript;
+
     output.textContent = command;
     status.textContent = "COMMAND RECEIVED";
   };
 
   recognition.onerror = function(event) {
-    status.textContent = "Microphone error: " + event.error;
+    status.textContent =
+      "Microphone error: " + event.error;
   };
 
   recognition.onend = function() {
     mic.disabled = false;
+
     if (status.textContent === "LISTENING, SIR...") {
       status.textContent = "AWAITING COMMAND";
     }
@@ -109,68 +209,7 @@ function listen() {
     mic.disabled = false;
   }
 }
-let jarvisBackend;
 
-const connectButton = document.createElement("button");
-connectButton.textContent = "CONNECT TO JARVIS";
-connectButton.style.margin = "20px";
-
-document.querySelector(".panel").appendChild(connectButton);
-
-connectButton.onclick = function() {
-  document.getElementById("status").textContent =
-    "CONNECTING TO PRIVATE BACKEND...";
-
-  jarvisBackend = window.open(
-    "https://script.google.com/macros/s/AKfycbw2i8ALqneiWBu6Q3SUJKCafNACJZv0PIN1uT0GQNGtjkGss-KMdxhq_AnikXBZ9bAalg/exec",
-    "JARVISBackend"
-  );
-};
-
-let pairedFrame = null;
-let pairedOrigin = null;
-let pairedSession = null;
-
-window.addEventListener("message", function(event) {
-  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin)) {
-    return;
-  }
-
-  const data = event.data;
-  if (!data || !data.session) return;
-
-  if (data.type === "JARVIS_PAIR_REQUEST") {
-    if (!jarvisBackend || event.source.top !== jarvisBackend) return;
-
-    pairedFrame = event.source;
-    pairedOrigin = event.origin;
-    pairedSession = data.session;
-
-    pairedFrame.postMessage({
-      type: "JARVIS_PAIR",
-      session: pairedSession
-    }, pairedOrigin);
-  }
-
-  if (data.type === "JARVIS_PAIR_RESULT") {
-    if (event.source !== pairedFrame ||
-        event.origin !== pairedOrigin ||
-        data.session !== pairedSession) return;
-
-    document.getElementById("status").textContent =
-      data.approved
-        ? "JARVIS SECURELY PAIRED"
-        : "CONNECTION DECLINED";
-  }
-});
-
-  if (event.data &&
-      event.data.type === "JARVIS_CONNECTION_TEST") {
-    document.getElementById("status").textContent =
-      "CONNECTION SIGNAL RECEIVED";
-  }
-});
 </script>
-
 </body>
 </html>
